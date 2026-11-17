@@ -43,6 +43,15 @@ SDRMM_RTL_TEST_RATE=3200000 SDRMM_RTL_TEST_SECONDS=60 \
 Defaults are 2.4 MS/s for 30 s. `SDRMM_RTL_TEST_SERIAL` picks a dongle; otherwise the first one
 outside a KrakenSDR is used. The 8-bit counter cannot see losses of exact multiples of 256 bytes.
 
+## Tektronix RSA
+
+```sh
+cargo test -p sdrmm-device-tektronix -- --ignored --nocapture --test-threads=1
+```
+
+Streams every rate and fails on any loss, retunes and changes rate while streaming, and checks
+that a gain step moves the level by as much. The gain test needs FM broadcast on the input.
+
 ## KrakenSDR
 
 ```sh

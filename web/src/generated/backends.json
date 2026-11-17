@@ -50,6 +50,11 @@
     "reach": "local"
   },
   {
+    "backend": "tektronix",
+    "label": "Tektronix RSA",
+    "reach": "local"
+  },
+  {
     "backend": "soapy",
     "label": "SoapySDR",
     "reach": "local"

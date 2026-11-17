@@ -99,6 +99,16 @@ const RADIOS: &[UsbIdentity] = &[
         product: Some(0x0064),
         name: "SPECTRAN V6 ECO",
     },
+    UsbIdentity {
+        vendor: 0x0699,
+        product: Some(0xa306),
+        name: "Tektronix RSA306",
+    },
+    UsbIdentity {
+        vendor: 0x0699,
+        product: Some(0xa500),
+        name: "Tektronix RSA500/600",
+    },
 ];
 
 fn radio_name(vendor: u16, product: u16) -> Option<&'static str> {
@@ -167,6 +177,7 @@ mod tests {
         assert_eq!(radio_name(0x0bda, 0x2838), Some("RTL-SDR"));
         assert_eq!(radio_name(0x1d50, 0x6089), Some("HackRF One"));
         assert_eq!(radio_name(0x2f72, 0x0064), Some("SPECTRAN V6 ECO"));
+        assert_eq!(radio_name(0x0699, 0xa306), Some("Tektronix RSA306"));
     }
 
     #[test]
@@ -180,6 +191,7 @@ mod tests {
         assert_eq!(radio_name(0x0bda, 0x2839), None);
         assert_eq!(radio_name(0x1d50, 0x0001), None);
         assert_eq!(radio_name(0x2f72, 0x01a0), None);
+        assert_eq!(radio_name(0x0699, 0x0401), None);
         assert_eq!(radio_name(0x1234, 0x5678), None);
     }
 

@@ -38,6 +38,7 @@ Radio / network / recording → DSP engine → audio, events, spectrum, IQ
 | `sdrmm-device-kiwisdr` | KiwiSDR over its WebSocket API |
 | `sdrmm-device-cr8` | Dragon Labs CR-8 through the vendor SDK, loaded at runtime |
 | `sdrmm-device-aaronia` | Aaronia SPECTRAN V6 and V6 ECO through the RTSA API, loaded at runtime |
+| `sdrmm-device-tektronix` | Tektronix RSA306, RSA500 and RSA600 through the RSA API, loaded at runtime |
 | `sdrmm-channels` | Every built-in decoder, each a module with its settings, events and registration, plus the decoder registry and signal synthesis |
 | `sdrmm-dvsi` | DVSI AMBE vocoder chips over USB serial |
 | `sdrmm-plugins` | Loads WASM plugins into the registries |

@@ -66,8 +66,8 @@ the toolchain. xtask retries Cargo up to three times on Windows, since the
 
 ## Feature flags
 
-The server enables `soapy`, `sdrplay`, `aaronia`, `cr8`, `rtlsdr`, `hackrf`, `airspy`, `airspyhf`,
-`funcube`, `espsdr`, `ad936x`, `net-client`, and `gpu-fft` by default. Packaged releases leave out
+The server enables `soapy`, `sdrplay`, `aaronia`, `tektronix`, `cr8`, `rtlsdr`, `hackrf`, `airspy`,
+`airspyhf`, `funcube`, `espsdr`, `ad936x`, `net-client`, and `gpu-fft` by default. Packaged releases leave out
 `cr8`. `dvsi` adds AMBE vocoder chips and is off by default.
 
 ```sh

@@ -20,6 +20,7 @@ Packaged builds include every driver here except CR-8:
 | [SDRplay RSP1, RSP1A, RSP1B, RSP2, RSPduo, RSPdx, RSPdx-R2](#sdrplay) | USB | SDRplay API 3.15+ |
 | [SDRplay on another machine](#sdrconnect) | Network | SDRconnect there |
 | [Aaronia SPECTRAN V6, V6 ECO](#aaronia-spectran-v6) | USB | RTSA-Suite PRO, Windows or Linux |
+| [Tektronix RSA306, RSA500, RSA600](#tektronix-rsa) | USB | Tektronix RSA API, Windows or Linux |
 | [KiwiSDR](#kiwisdr) | Network | Nothing |
 | `rtl_tcp` and SpyServer servers | [Network](#network-radios) | Nothing |
 | [Dragon Labs CR-8](#dragon-labs-cr-8) | USB | Vendor library, a build with `cr8` |
@@ -47,6 +48,7 @@ Making a radio? Write to [hi@jhaag.me](mailto:hi@jhaag.me) to get it supported a
 | SDRplay RSPduo | 1 kHz to 2 GHz | 10.66 MS/s | 8 MHz | 14 | 2 | 0 | Corrected |
 | Aaronia SPECTRAN V6 | Per model | Per model and clock | Rate / 1.5 | 16 | 1 | 1 | Unknown |
 | Aaronia SPECTRAN V6 ECO | Per model | 61.44 MS/s | 40 MHz | 16 | 1 | 1 | Unknown |
+| Tektronix RSA306 | 9 kHz to 6.2 GHz | 56 MS/s | 40 MHz | 14 | 1 | 0 | Unknown |
 | KiwiSDR | 0 to 30 MHz | 20 kS/s | 20 kHz | 14 | 1 | 0 | No |
 | Dragon Labs CR-8 | 24 MHz to 1.766 GHz | 12.5 MS/s | 8 MHz | 12 | 8 | 0 | Unknown |
 | bladeRF 2.0 micro | 70 MHz to 6 GHz | 61.44 MS/s | 56 MHz | 12 | 2 | 2 | Yes |
@@ -413,6 +415,25 @@ Transmit is half duplex: the radio reopens as a transmitter and back. Full scale
 the TX gain.
 
 The driver follows the public RTSA API interface. No vendor code is included.
+
+## Tektronix RSA
+
+Install the [RSA API](https://www.tek.com/en/support/software/application/rsa-application-programming-interface-api-for-64bit-windows-v560295). SDRmm loads it at runtime; nothing else is needed. Tektronix ships
+no macOS version. On Linux, put `libRSA_API.so` on the library path. Set `SDRMM_TEKTRONIX_DIR` to
+the API's folder if it is not in `C:\Tektronix\RSA_API`, and check it with `sdrmm --doctor`. Close
+SignalVu-PC before opening the analyser here. The API drives one analyser per process.
+
+Tested on an RSA306. The RSA306B, RSA500A and RSA600A use the same API and are untested.
+
+| Control | Sets |
+|---|---|
+| GAIN | The reference level, reversed: 20 dB gain is a -20 dBm reference, which reads as full scale |
+| Preamp | The preamplifier, on analysers that have one |
+
+Rates are 56 MS/s and each half of it down to 13.67 kS/s. The clean part is 71% of the rate.
+A retune pauses the stream for a few milliseconds. A rate or gain change restarts it.
+
+The driver follows the public RSA API programmer manual. No vendor code is included.
 
 ## KiwiSDR
 

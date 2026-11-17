@@ -104,6 +104,7 @@ const SDRPLAY_PRIORITY: u8 = 25;
 #[cfg(any(
     feature = "cr8",
     feature = "aaronia",
+    feature = "tektronix",
     feature = "rtlsdr",
     feature = "hackrf",
     feature = "airspy",
@@ -143,6 +144,8 @@ pub fn native_backends() -> Vec<DeviceBackend> {
         DeviceBackend::Cr8,
         #[cfg(feature = "aaronia")]
         DeviceBackend::Aaronia,
+        #[cfg(feature = "tektronix")]
+        DeviceBackend::Tektronix,
         #[cfg(feature = "rtlsdr")]
         DeviceBackend::Rtlsdr,
         #[cfg(feature = "hackrf")]
@@ -212,6 +215,11 @@ pub fn builtin_registry_accelerated(
     registry.register(
         NATIVE_PRIORITY,
         Box::new(sdrmm_device_aaronia::AaroniaDriver::new()),
+    );
+    #[cfg(feature = "tektronix")]
+    registry.register(
+        NATIVE_PRIORITY,
+        Box::new(sdrmm_device_tektronix::TektronixDriver::new()),
     );
     #[cfg(feature = "rtlsdr")]
     registry.register(
