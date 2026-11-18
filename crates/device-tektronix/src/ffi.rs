@@ -24,6 +24,10 @@ pub const INFO_LEN: usize = 100;
 pub const OUTPUT_CLIENT: c_int = 0;
 pub const OUTPUT_SINGLE: c_int = 0;
 
+pub const SOURCE_INTERNAL: c_int = 0;
+pub const SOURCE_EXTERNAL: c_int = 1;
+pub const SOURCE_GNSS: c_int = 2;
+
 pub const STATUS_OVERRANGE: u32 = 1 << 0;
 pub const STATUS_TRANSFER_GAP: u32 = 1 << 1;
 pub const STATUS_INPUT_OVERFLOW: u32 = 1 << 3;
@@ -73,6 +77,7 @@ pub type GetDoubleFn = unsafe extern "C" fn(*mut f64) -> ReturnStatus;
 pub type GetTwoDoublesFn = unsafe extern "C" fn(*mut f64, *mut f64) -> ReturnStatus;
 pub type SetBoolFn = unsafe extern "C" fn(bool) -> ReturnStatus;
 pub type GetBoolFn = unsafe extern "C" fn(*mut bool) -> ReturnStatus;
+pub type SetIntFn = unsafe extern "C" fn(c_int) -> ReturnStatus;
 pub type GetIntFn = unsafe extern "C" fn(*mut c_int) -> ReturnStatus;
 pub type GetU64Fn = unsafe extern "C" fn(*mut u64) -> ReturnStatus;
 pub type OutputFn = unsafe extern "C" fn(c_int, c_int) -> ReturnStatus;

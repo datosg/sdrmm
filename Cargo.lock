@@ -5600,6 +5600,7 @@ dependencies = [
  "num-complex",
  "sdrmm-device",
  "sdrmm-wire",
+ "serde_json",
  "tracing",
 ]
 

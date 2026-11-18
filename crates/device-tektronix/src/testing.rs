@@ -9,7 +9,7 @@ use sdrmm_device::DeviceError;
 
 use crate::{
     api::Rsa,
-    model::{Chunk, Found, Limits},
+    model::{Chunk, Fitted, Found, FrequencySource, Limits},
 };
 
 pub const TIMESTAMP_RATE: u64 = 112_000_000;
@@ -32,6 +32,9 @@ pub enum Call {
     Reference(f64),
     Bandwidth(f64),
     Preamp(bool),
+    AutoAttenuation(bool),
+    Attenuation(f64),
+    Source(FrequencySource),
 }
 
 struct Queued {
@@ -45,6 +48,10 @@ struct State {
     center: f64,
     reference: f64,
     preamp: bool,
+    auto_attenuation: bool,
+    attenuation: f64,
+    source: FrequencySource,
+    external_absent: bool,
     bandwidth: f64,
     running: bool,
     streaming: bool,
@@ -56,32 +63,43 @@ struct State {
 /// An RSA API that keeps its one analyser's settings and block queue in memory.
 pub struct FakeApi {
     found: Found,
-    preamp_fitted: bool,
+    fitted: Fitted,
     state: Mutex<State>,
 }
 
 impl FakeApi {
     pub fn rsa306() -> Self {
-        Self::new("RSA306", false)
+        Self::new("RSA306", Fitted::default())
     }
 
     pub fn rsa507a() -> Self {
-        Self::new("RSA507A", true)
+        Self::new(
+            "RSA507A",
+            Fitted {
+                preamp: true,
+                attenuator: true,
+                gnss: true,
+            },
+        )
     }
 
-    fn new(model: &str, preamp_fitted: bool) -> Self {
+    fn new(model: &str, fitted: Fitted) -> Self {
         Self {
             found: Found {
                 id: 0,
                 serial: "B012345".to_string(),
                 model: model.to_string(),
             },
-            preamp_fitted,
+            fitted,
             state: Mutex::new(State {
                 connected: false,
                 center: 1.5e9,
                 reference: 0.0,
                 preamp: false,
+                auto_attenuation: fitted.attenuator,
+                attenuation: 0.0,
+                source: FrequencySource::Internal,
+                external_absent: false,
                 bandwidth: 40e6,
                 running: false,
                 streaming: false,
@@ -111,6 +129,10 @@ impl FakeApi {
     pub fn is_streaming(&self) -> bool {
         let state = self.state();
         state.running && state.streaming
+    }
+
+    pub fn leave_the_external_reference_open(&self) {
+        self.state().external_absent = true;
     }
 
     pub fn unplug(&self) {
@@ -198,8 +220,50 @@ impl Rsa for FakeApi {
 
     fn set_preamp(&self, on: bool) -> Result<(), DeviceError> {
         self.record(Call::Preamp(on));
-        self.state().preamp = on && self.preamp_fitted;
+        self.state().preamp = on && self.fitted.preamp;
         Ok(())
+    }
+
+    fn auto_attenuation(&self) -> Result<bool, DeviceError> {
+        Ok(self.state().auto_attenuation)
+    }
+
+    fn set_auto_attenuation(&self, on: bool) -> Result<(), DeviceError> {
+        self.record(Call::AutoAttenuation(on));
+        self.state().auto_attenuation = on && self.fitted.attenuator;
+        Ok(())
+    }
+
+    fn attenuation(&self) -> Result<f64, DeviceError> {
+        Ok(self.state().attenuation)
+    }
+
+    fn set_attenuation(&self, db: f64) -> Result<(), DeviceError> {
+        self.record(Call::Attenuation(db));
+        if self.fitted.attenuator {
+            self.state().attenuation = db;
+        }
+        Ok(())
+    }
+
+    fn frequency_source(&self) -> Result<FrequencySource, DeviceError> {
+        Ok(self.state().source)
+    }
+
+    fn set_frequency_source(&self, source: FrequencySource) -> Result<(), DeviceError> {
+        self.record(Call::Source(source));
+        let mut state = self.state();
+        if source == FrequencySource::External && state.external_absent {
+            return Err(DeviceError::Io(
+                "Local oscillator did not achieve lock (3009)".to_string(),
+            ));
+        }
+        state.source = source;
+        Ok(())
+    }
+
+    fn gnss_fitted(&self) -> Result<bool, DeviceError> {
+        Ok(self.fitted.gnss)
     }
 
     fn set_bandwidth(&self, hz: f64) -> Result<(), DeviceError> {

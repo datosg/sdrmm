@@ -4,7 +4,8 @@ use sdrmm_device::{
     Capture, CaptureConfig, DeviceDriver, DeviceError, RxSink, SdrDevice, single_rx_sink,
 };
 use sdrmm_wire::{
-    Capabilities, CheckStatus, DeviceBackend, DeviceInfo, DeviceSettings, DoctorCheck, GainValue,
+    Capabilities, CheckStatus, DeviceBackend, DeviceInfo, DeviceSettings, DoctorCheck, ExtraValue,
+    GainValue,
 };
 
 mod api;
@@ -22,7 +23,7 @@ mod testing;
 mod tests;
 
 pub use api::{OVERRIDE_VAR, Rsa, shared};
-use caps::{GAIN, INPUT, reference_for_gain, rx_scale};
+use caps::{AUTO_ATTENUATION, GAIN, INPUT, reference_for_gain, rx_scale};
 use link::Link;
 pub use model::DRIVER_ID;
 use model::Found;
@@ -164,7 +165,7 @@ impl TektronixDevice {
         let gauge = Arc::new(Gauge::default());
         let mut this = Self {
             radio: Arc::new(RxRadio::new(link.clone(), gauge.clone())),
-            capabilities: caps::capabilities(&link.limits, link.preamp),
+            capabilities: caps::capabilities(&link.limits, link.fitted),
             link,
             settings: DeviceSettings {
                 antenna: Some(INPUT.to_string()),
@@ -193,6 +194,16 @@ impl TektronixDevice {
                 stage: GAIN.to_string(),
                 value_db: -STARTUP_REFERENCE_DBM,
             }],
+            extra: self
+                .link
+                .fitted
+                .attenuator
+                .then(|| ExtraValue {
+                    name: AUTO_ATTENUATION.to_string(),
+                    value: true.into(),
+                })
+                .into_iter()
+                .collect(),
             ..DeviceSettings::default()
         })
     }
@@ -221,7 +232,7 @@ impl SdrDevice for TektronixDevice {
         let changed = settings::changes(delta, &self.settings);
         settings::push(&self.link, &changed)?;
         self.settings.merge_from(&changed);
-        let actual = settings::read_back(self.link.api.as_ref())?;
+        let actual = settings::read_back(&self.link)?;
         self.settings.merge_from(&actual);
         self.refresh();
         Ok(())

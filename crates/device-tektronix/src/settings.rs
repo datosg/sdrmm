@@ -1,10 +1,16 @@
 use sdrmm_device::{DeviceError, check_stream_settings};
-use sdrmm_wire::{Capabilities, DeviceSettings, ExtraValue, GainValue, any_range_holds};
+use sdrmm_wire::{
+    Capabilities, DeviceSettings, ExtraSetting, ExtraValue, GainValue, any_range_holds,
+};
 
 use crate::{
     api::Rsa,
-    caps::{GAIN, INPUT, PREAMP, bandwidth_for, reference_for_gain},
+    caps::{
+        ATTENUATOR, AUTO_ATTENUATION, FREQUENCY_SOURCE, GAIN, INPUT, PREAMP, bandwidth_for,
+        reference_for_gain,
+    },
     link::{Link, Pause},
+    model::{FrequencySource, Limits},
 };
 
 const RATE_MATCH_HZ: f64 = 1.0;
@@ -53,15 +59,23 @@ pub fn validate(delta: &DeviceSettings, caps: &Capabilities) -> Result<(), Devic
 }
 
 fn validate_extra(extra: &ExtraValue, caps: &Capabilities) -> Result<(), DeviceError> {
-    if !caps.extra.iter().any(|known| known.name() == extra.name) {
+    let Some(known) = caps.extra.iter().find(|known| known.name() == extra.name) else {
         return Err(DeviceError::Unsupported(format!(
             "{}: not a setting of this analyser",
             extra.name
         )));
-    }
-    if extra.value.as_bool().is_none() {
+    };
+    let offered = match known {
+        ExtraSetting::Bool { .. } => extra.value.as_bool().is_some(),
+        ExtraSetting::Enum { options, .. } => extra
+            .value
+            .as_str()
+            .is_some_and(|value| options.iter().any(|option| option.value == value)),
+        ExtraSetting::Range { .. } | ExtraSetting::String { .. } => false,
+    };
+    if !offered {
         return Err(DeviceError::Unsupported(format!(
-            "{}: {} is not on or off",
+            "{}: {} is not offered",
             extra.name, extra.value
         )));
     }
@@ -108,51 +122,122 @@ pub fn changes(delta: &DeviceSettings, current: &DeviceSettings) -> DeviceSettin
     }
 }
 
-/// Writes what `delta` carries, pausing a running stream as far as each setting needs.
-pub fn push(link: &Link, delta: &DeviceSettings) -> Result<(), DeviceError> {
-    let reference = delta
-        .gains
-        .iter()
-        .find(|gain| gain.stage == GAIN)
-        .map(|gain| reference_for_gain(gain.value_db));
-    let preamp = delta
-        .extra
-        .iter()
-        .find(|extra| extra.name == PREAMP)
-        .and_then(|extra| extra.value.as_bool());
-    let pause = if delta.sample_rate.is_some() || reference.is_some() || preamp.is_some() {
-        Pause::Stream
-    } else if delta.center_hz.is_some() {
-        Pause::Acquisition
-    } else {
-        return Ok(());
-    };
-    link.paused(pause, |api| {
-        if let Some(hz) = delta.center_hz {
-            api.set_center(hz)?;
-        }
-        if let Some(dbm) = reference {
-            api.set_reference(dbm)?;
-        }
-        if let Some(on) = preamp {
-            api.set_preamp(on)?;
-        }
-        if let Some(rate) = delta.sample_rate {
-            api.set_bandwidth(bandwidth_for(rate, &link.limits))?;
-        }
-        Ok(())
-    })
+fn extra<'a>(delta: &'a DeviceSettings, name: &str) -> Option<&'a ExtraValue> {
+    delta.extra.iter().find(|extra| extra.name == name)
 }
 
-/// What the analyser actually runs at, read back after the API had its say.
-pub fn read_back(api: &dyn Rsa) -> Result<DeviceSettings, DeviceError> {
+fn switch(delta: &DeviceSettings, name: &str) -> Option<bool> {
+    extra(delta, name).and_then(|extra| extra.value.as_bool())
+}
+
+/// What a delta asks of the analyser, in the API's own terms.
+struct Wanted {
+    center: Option<f64>,
+    rate: Option<f64>,
+    reference: Option<f64>,
+    preamp: Option<bool>,
+    auto_attenuation: Option<bool>,
+    attenuation: Option<f64>,
+    source: Option<FrequencySource>,
+}
+
+impl Wanted {
+    fn of(delta: &DeviceSettings) -> Self {
+        Self {
+            center: delta.center_hz,
+            rate: delta.sample_rate,
+            reference: delta.gain(GAIN).map(reference_for_gain),
+            preamp: switch(delta, PREAMP),
+            auto_attenuation: switch(delta, AUTO_ATTENUATION),
+            attenuation: delta.gain(ATTENUATOR),
+            source: extra(delta, FREQUENCY_SOURCE)
+                .and_then(|extra| extra.value.as_str())
+                .and_then(FrequencySource::named),
+        }
+    }
+
+    fn pause(&self) -> Option<Pause> {
+        let rebuilds = self.rate.is_some()
+            || self.reference.is_some()
+            || self.preamp.is_some()
+            || self.auto_attenuation.is_some()
+            || self.attenuation.is_some()
+            || self.source.is_some();
+        if rebuilds {
+            Some(Pause::Stream)
+        } else {
+            self.center.map(|_| Pause::Acquisition)
+        }
+    }
+
+    /// The attenuator mode goes first: the API only takes a manual value with the mode off.
+    fn write(&self, api: &dyn Rsa, limits: &Limits) -> Result<(), DeviceError> {
+        if let Some(hz) = self.center {
+            api.set_center(hz)?;
+        }
+        if let Some(dbm) = self.reference {
+            api.set_reference(dbm)?;
+        }
+        if let Some(on) = self.preamp {
+            api.set_preamp(on)?;
+        }
+        if let Some(on) = self.auto_attenuation {
+            api.set_auto_attenuation(on)?;
+        }
+        if let Some(db) = self.attenuation {
+            api.set_attenuation(db)?;
+        }
+        if let Some(source) = self.source {
+            api.set_frequency_source(source)?;
+        }
+        if let Some(rate) = self.rate {
+            api.set_bandwidth(bandwidth_for(rate, limits))?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes what `delta` carries, pausing a running stream as far as each setting needs.
+pub fn push(link: &Link, delta: &DeviceSettings) -> Result<(), DeviceError> {
+    let wanted = Wanted::of(delta);
+    let Some(pause) = wanted.pause() else {
+        return Ok(());
+    };
+    link.paused(pause, |api| wanted.write(api, &link.limits))
+}
+
+fn gain(stage: &str, value_db: f64) -> GainValue {
+    GainValue {
+        stage: stage.to_string(),
+        value_db,
+    }
+}
+
+fn held(name: &str, value: impl Into<serde_json::Value>) -> ExtraValue {
+    ExtraValue {
+        name: name.to_string(),
+        value: value.into(),
+    }
+}
+
+/// What the analyser actually runs at, read back after the API had its say. With the attenuator
+/// on automatic this is the value the analyser picked.
+pub fn read_back(link: &Link) -> Result<DeviceSettings, DeviceError> {
+    let api = link.api.as_ref();
+    let mut gains = vec![gain(GAIN, -api.reference()?)];
+    let mut extra = vec![held(FREQUENCY_SOURCE, api.frequency_source()?.name())];
+    if link.fitted.preamp {
+        extra.push(held(PREAMP, api.preamp()?));
+    }
+    if link.fitted.attenuator {
+        extra.push(held(AUTO_ATTENUATION, api.auto_attenuation()?));
+        gains.push(gain(ATTENUATOR, api.attenuation()?));
+    }
     Ok(DeviceSettings {
         center_hz: Some(api.center()?),
         sample_rate: Some(api.rate()?),
-        gains: vec![GainValue {
-            stage: GAIN.to_string(),
-            value_db: -api.reference()?,
-        }],
+        gains,
+        extra,
         ..DeviceSettings::default()
     })
 }

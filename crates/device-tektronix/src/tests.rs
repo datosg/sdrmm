@@ -6,6 +6,7 @@ use sdrmm_wire::{BandwidthSetting, Duplex, ExtraValue};
 use super::*;
 use crate::{
     caps::ZERO_DBM_VOLTS,
+    model::FrequencySource,
     testing::{Call, FakeApi, RSA306, TIMESTAMP_RATE},
 };
 
@@ -39,6 +40,45 @@ fn preamp(on: bool) -> DeviceSettings {
         }],
         ..DeviceSettings::default()
     }
+}
+
+fn attenuation(auto: bool, value_db: f64) -> DeviceSettings {
+    DeviceSettings {
+        gains: vec![GainValue {
+            stage: caps::ATTENUATOR.to_string(),
+            value_db,
+        }],
+        extra: vec![ExtraValue {
+            name: caps::AUTO_ATTENUATION.to_string(),
+            value: auto.into(),
+        }],
+        ..DeviceSettings::default()
+    }
+}
+
+fn source(source: FrequencySource) -> DeviceSettings {
+    DeviceSettings {
+        extra: vec![ExtraValue {
+            name: caps::FREQUENCY_SOURCE.to_string(),
+            value: source.name().into(),
+        }],
+        ..DeviceSettings::default()
+    }
+}
+
+fn offers(device: &dyn SdrDevice, name: &str) -> bool {
+    device
+        .capabilities()
+        .extra
+        .iter()
+        .any(|extra| extra.name() == name)
+}
+
+fn held(device: &dyn SdrDevice, wanted: &DeviceSettings) -> bool {
+    wanted
+        .extra
+        .iter()
+        .all(|extra| device.settings().extra.contains(extra))
 }
 
 fn tone(volts: f32, samples: usize) -> Vec<f32> {
@@ -267,7 +307,7 @@ fn a_slow_rate_first_streams_the_fastest_slow_rate_to_size_the_api_buffer() {
 fn a_fitted_preamp_is_offered_and_switched_with_the_stream_rebuilt() {
     let api = Arc::new(FakeApi::rsa507a());
     let mut device = open(&api);
-    assert_eq!(device.capabilities().extra.len(), 1);
+    assert!(offers(device.as_ref(), caps::PREAMP));
     device
         .rx_start(vec![RxSink::new(|_, _| {})])
         .expect("start");
@@ -283,7 +323,82 @@ fn a_fitted_preamp_is_offered_and_switched_with_the_stream_rebuilt() {
             Call::StreamStart,
         ]
     );
-    assert_eq!(device.settings().extra, preamp(true).extra);
+    assert!(held(device.as_ref(), &preamp(true)));
+    device.rx_stop();
+}
+
+#[test]
+fn a_fitted_attenuator_starts_automatic_and_takes_a_manual_value_with_the_stream_rebuilt() {
+    let api = Arc::new(FakeApi::rsa507a());
+    let mut device = open(&api);
+    assert!(held(device.as_ref(), &attenuation(true, 0.0)));
+    device
+        .rx_start(vec![RxSink::new(|_, _| {})])
+        .expect("start");
+    api.take_calls();
+    device.apply(&attenuation(false, -20.0)).expect("manual");
+    assert_eq!(
+        api.take_calls(),
+        vec![
+            Call::StreamStop,
+            Call::Stop,
+            Call::AutoAttenuation(false),
+            Call::Attenuation(-20.0),
+            Call::Run,
+            Call::StreamStart,
+        ]
+    );
+    assert!(held(device.as_ref(), &attenuation(false, -20.0)));
+    assert_eq!(device.settings().gain(caps::ATTENUATOR), Some(-20.0));
+    device.rx_stop();
+}
+
+#[test]
+fn an_analyser_without_an_attenuator_does_not_offer_one() {
+    let api = Arc::new(FakeApi::rsa306());
+    let mut device = open(&api);
+    assert!(device.capabilities().stage(caps::ATTENUATOR).is_none());
+    assert!(!offers(device.as_ref(), caps::AUTO_ATTENUATION));
+    assert!(matches!(
+        device.apply(&attenuation(false, -20.0)),
+        Err(DeviceError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn the_frequency_reference_reaches_the_analyser() {
+    let api = Arc::new(FakeApi::rsa306());
+    let mut device = open(&api);
+    assert!(held(device.as_ref(), &source(FrequencySource::Internal)));
+    api.take_calls();
+    device
+        .apply(&source(FrequencySource::External))
+        .expect("external");
+    assert_eq!(
+        api.take_calls(),
+        vec![Call::Source(FrequencySource::External)]
+    );
+    assert!(held(device.as_ref(), &source(FrequencySource::External)));
+    assert!(matches!(
+        device.apply(&source(FrequencySource::Gnss)),
+        Err(DeviceError::Unsupported(_))
+    ));
+}
+
+#[test]
+fn a_reference_that_does_not_lock_fails_and_the_stream_comes_back() {
+    let api = Arc::new(FakeApi::rsa306());
+    api.leave_the_external_reference_open();
+    let mut device = open(&api);
+    device
+        .rx_start(vec![RxSink::new(|_, _| {})])
+        .expect("start");
+    assert!(matches!(
+        device.apply(&source(FrequencySource::External)),
+        Err(DeviceError::Io(_))
+    ));
+    assert!(api.is_streaming());
+    assert!(held(device.as_ref(), &source(FrequencySource::Internal)));
     device.rx_stop();
 }
 
@@ -291,7 +406,7 @@ fn a_fitted_preamp_is_offered_and_switched_with_the_stream_rebuilt() {
 fn an_analyser_without_a_preamp_does_not_offer_one() {
     let api = Arc::new(FakeApi::rsa306());
     let device = open(&api);
-    assert!(device.capabilities().extra.is_empty());
+    assert!(!offers(device.as_ref(), caps::PREAMP));
 }
 
 #[test]

@@ -32,6 +32,49 @@ pub struct Limits {
     pub bandwidth_max: f64,
 }
 
+/// What the connected analyser has beyond the tuner every model shares.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Fitted {
+    pub preamp: bool,
+    pub attenuator: bool,
+    pub gnss: bool,
+}
+
+/// Where the analyser takes its frequency reference from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrequencySource {
+    Internal,
+    External,
+    Gnss,
+}
+
+impl FrequencySource {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Internal => "internal",
+            Self::External => "external",
+            Self::Gnss => "gnss",
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Internal => "Internal",
+            Self::External => "External 10 MHz",
+            Self::Gnss => "GNSS",
+        }
+    }
+
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Internal, Self::External, Self::Gnss]
+            .into_iter()
+            .find(|source| source.name() == name)
+    }
+}
+
 /// One block of the IQ stream, already copied into the caller's buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Chunk {
@@ -55,5 +98,17 @@ mod tests {
         assert_eq!(info.key, "B010123");
         assert_eq!(info.label, "Tektronix RSA306 B010123");
         assert_eq!(info.serial.as_deref(), Some("B010123"));
+    }
+
+    #[test]
+    fn a_frequency_source_is_found_again_by_its_name() {
+        for source in [
+            FrequencySource::Internal,
+            FrequencySource::External,
+            FrequencySource::Gnss,
+        ] {
+            assert_eq!(FrequencySource::named(source.name()), Some(source));
+        }
+        assert_eq!(FrequencySource::named("rubidium"), None);
     }
 }

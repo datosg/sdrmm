@@ -423,12 +423,15 @@ no macOS version. On Linux, put `libRSA_API.so` on the library path. Set `SDRMM_
 the API's folder if it is not in `C:\Tektronix\RSA_API`, and check it with `sdrmm --doctor`. Close
 SignalVu-PC before opening the analyser here. The API drives one analyser per process.
 
-Tested on an RSA306. The RSA306B, RSA500A and RSA600A use the same API and are untested.
+Tested on an RSA306, which has no preamplifier and no settable attenuator. The RSA306B, RSA500A
+and RSA600A use the same API and are untested.
 
 | Control | Sets |
 |---|---|
 | GAIN | The reference level, reversed: 20 dB gain is a -20 dBm reference, which reads as full scale |
 | Preamp | The preamplifier, on analysers that have one |
+| ATT, Auto attenuation | The input attenuator, on analysers that have one. ATT applies with Auto attenuation off |
+| Frequency ref | Internal, external 10 MHz, or GNSS where fitted |
 
 Rates are 56 MS/s and each half of it down to 13.67 kS/s. The clean part is 71% of the rate.
 A retune pauses the stream for a few milliseconds. A rate or gain change restarts it.

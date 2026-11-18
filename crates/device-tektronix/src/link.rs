@@ -5,7 +5,7 @@ use sdrmm_device::{DeviceError, lock};
 use crate::{
     api::Rsa,
     caps::{LOW_PATH_TOP_HZ, bandwidth_for},
-    model::{Found, Limits},
+    model::{Fitted, Found, Limits},
 };
 
 const RATE_MATCH_HZ: f64 = 1.0;
@@ -15,8 +15,8 @@ const RATE_MATCH_HZ: f64 = 1.0;
 pub enum Pause {
     /// Tuning: the acquisition stops, the IQ stream stays up.
     Acquisition,
-    /// Rate, reference level and preamplifier: the IQ stream is rebuilt, because it fixes its
-    /// rate and the scale of its samples when it starts.
+    /// Everything else: the IQ stream is rebuilt, because it fixes its rate and the scale of its
+    /// samples when it starts.
     Stream,
 }
 
@@ -30,7 +30,7 @@ struct State {
 pub struct Link {
     pub api: Arc<dyn Rsa>,
     pub limits: Limits,
-    pub preamp: bool,
+    pub fitted: Fitted,
     state: Mutex<State>,
 }
 
@@ -38,10 +38,10 @@ impl Link {
     pub fn connect(api: Arc<dyn Rsa>, found: &Found) -> Result<Self, DeviceError> {
         api.connect(found)?;
         match Self::survey(api.as_ref()) {
-            Ok((limits, preamp)) => Ok(Self {
+            Ok((limits, fitted)) => Ok(Self {
                 api,
                 limits,
-                preamp,
+                fitted,
                 state: Mutex::new(State::default()),
             }),
             Err(error) => {
@@ -53,17 +53,13 @@ impl Link {
         }
     }
 
-    /// The API accepts the preamplifier switch on every model and reports no error, so an
-    /// analyser has one when the switch reads back on.
-    fn survey(api: &dyn Rsa) -> Result<(Limits, bool), DeviceError> {
-        let limits = api.limits()?;
-        if api.preamp()? {
-            return Ok((limits, true));
-        }
-        api.set_preamp(true)?;
-        let fitted = api.preamp()?;
-        api.set_preamp(false)?;
-        Ok((limits, fitted))
+    fn survey(api: &dyn Rsa) -> Result<(Limits, Fitted), DeviceError> {
+        let fitted = Fitted {
+            preamp: answers(|| api.preamp(), |on| api.set_preamp(on))?,
+            attenuator: answers(|| api.auto_attenuation(), |on| api.set_auto_attenuation(on))?,
+            gnss: api.gnss_fitted()?,
+        };
+        Ok((api.limits()?, fitted))
     }
 
     pub fn start(&self) -> Result<(), DeviceError> {
@@ -152,6 +148,21 @@ impl Link {
         }
         changed
     }
+}
+
+/// The API accepts the preamplifier and attenuator switches on every model and reports no error,
+/// so an analyser has the part when its switch reads back on.
+fn answers(
+    read: impl Fn() -> Result<bool, DeviceError>,
+    write: impl Fn(bool) -> Result<(), DeviceError>,
+) -> Result<bool, DeviceError> {
+    if read()? {
+        return Ok(true);
+    }
+    write(true)?;
+    let fitted = read()?;
+    write(false)?;
+    Ok(fitted)
 }
 
 impl Drop for Link {

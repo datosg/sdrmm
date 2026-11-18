@@ -9,7 +9,7 @@ use sdrmm_device::{DeviceError, lock};
 
 use crate::{
     ffi,
-    model::{Chunk, Found, Limits},
+    model::{Chunk, Found, FrequencySource, Limits},
 };
 
 pub const OVERRIDE_VAR: &str = "SDRMM_TEKTRONIX_DIR";
@@ -30,6 +30,13 @@ pub trait Rsa: Send + Sync {
     fn set_reference(&self, dbm: f64) -> Result<(), DeviceError>;
     fn preamp(&self) -> Result<bool, DeviceError>;
     fn set_preamp(&self, on: bool) -> Result<(), DeviceError>;
+    fn auto_attenuation(&self) -> Result<bool, DeviceError>;
+    fn set_auto_attenuation(&self, on: bool) -> Result<(), DeviceError>;
+    fn attenuation(&self) -> Result<f64, DeviceError>;
+    fn set_attenuation(&self, db: f64) -> Result<(), DeviceError>;
+    fn frequency_source(&self) -> Result<FrequencySource, DeviceError>;
+    fn set_frequency_source(&self, source: FrequencySource) -> Result<(), DeviceError>;
+    fn gnss_fitted(&self) -> Result<bool, DeviceError>;
     fn set_bandwidth(&self, hz: f64) -> Result<(), DeviceError>;
     fn rate(&self) -> Result<f64, DeviceError>;
     fn timestamp_rate(&self) -> Result<u64, DeviceError>;
@@ -71,6 +78,13 @@ struct Entries {
     get_reference: ffi::GetDoubleFn,
     set_preamp: ffi::SetBoolFn,
     get_preamp: ffi::GetBoolFn,
+    set_auto_attenuation: ffi::SetBoolFn,
+    get_auto_attenuation: ffi::GetBoolFn,
+    set_attenuation: ffi::SetDoubleFn,
+    get_attenuation: ffi::GetDoubleFn,
+    set_frequency_source: ffi::SetIntFn,
+    get_frequency_source: ffi::GetIntFn,
+    gnss_fitted: ffi::GetBoolFn,
     timestamp_rate: ffi::GetU64Fn,
     bandwidth_min: ffi::GetDoubleFn,
     bandwidth_max: ffi::GetDoubleFn,
@@ -128,6 +142,29 @@ impl LoadedApi {
             get_reference: entry!(library, b"CONFIG_GetReferenceLevel\0", ffi::GetDoubleFn),
             set_preamp: entry!(library, b"CONFIG_SetRFPreampEnable\0", ffi::SetBoolFn),
             get_preamp: entry!(library, b"CONFIG_GetRFPreampEnable\0", ffi::GetBoolFn),
+            set_auto_attenuation: entry!(
+                library,
+                b"CONFIG_SetAutoAttenuationEnable\0",
+                ffi::SetBoolFn
+            ),
+            get_auto_attenuation: entry!(
+                library,
+                b"CONFIG_GetAutoAttenuationEnable\0",
+                ffi::GetBoolFn
+            ),
+            set_attenuation: entry!(library, b"CONFIG_SetRFAttenuator\0", ffi::SetDoubleFn),
+            get_attenuation: entry!(library, b"CONFIG_GetRFAttenuator\0", ffi::GetDoubleFn),
+            set_frequency_source: entry!(
+                library,
+                b"CONFIG_SetFrequencyReferenceSource\0",
+                ffi::SetIntFn
+            ),
+            get_frequency_source: entry!(
+                library,
+                b"CONFIG_GetFrequencyReferenceSource\0",
+                ffi::GetIntFn
+            ),
+            gnss_fitted: entry!(library, b"GNSS_GetHwInstalled\0", ffi::GetBoolFn),
             timestamp_rate: entry!(library, b"REFTIME_GetTimestampRate\0", ffi::GetU64Fn),
             bandwidth_min: entry!(library, b"IQSTREAM_GetMinAcqBandwidth\0", ffi::GetDoubleFn),
             bandwidth_max: entry!(library, b"IQSTREAM_GetMaxAcqBandwidth\0", ffi::GetDoubleFn),
@@ -192,6 +229,18 @@ impl LoadedApi {
         let mut value = 0.0;
         self.check(unsafe { call(&raw mut value) }, action)?;
         Ok(value)
+    }
+
+    fn switch(&self, call: ffi::SetBoolFn, on: bool, action: &str) -> Result<(), DeviceError> {
+        let _session = lock(&self.session);
+        self.check(unsafe { call(on) }, action)
+    }
+
+    fn switched(&self, call: ffi::GetBoolFn, action: &str) -> Result<bool, DeviceError> {
+        let _session = lock(&self.session);
+        let mut on = false;
+        self.check(unsafe { call(&raw mut on) }, action)?;
+        Ok(on)
     }
 
     fn search(&self) -> Result<Vec<Found>, DeviceError> {
@@ -293,19 +342,64 @@ impl Rsa for LoadedApi {
     }
 
     fn preamp(&self) -> Result<bool, DeviceError> {
-        let _session = lock(&self.session);
-        let mut on = false;
-        let status = unsafe { (self.entries.get_preamp)(&raw mut on) };
-        self.check(status, "reading the preamplifier")?;
-        Ok(on)
+        self.switched(self.entries.get_preamp, "reading the preamplifier")
     }
 
     fn set_preamp(&self, on: bool) -> Result<(), DeviceError> {
-        let _session = lock(&self.session);
-        self.check(
-            unsafe { (self.entries.set_preamp)(on) },
-            "switching the preamplifier",
+        self.switch(self.entries.set_preamp, on, "switching the preamplifier")
+    }
+
+    fn auto_attenuation(&self) -> Result<bool, DeviceError> {
+        self.switched(
+            self.entries.get_auto_attenuation,
+            "reading the attenuator mode",
         )
+    }
+
+    fn set_auto_attenuation(&self, on: bool) -> Result<(), DeviceError> {
+        self.switch(
+            self.entries.set_auto_attenuation,
+            on,
+            "switching the attenuator mode",
+        )
+    }
+
+    fn attenuation(&self) -> Result<f64, DeviceError> {
+        self.get(self.entries.get_attenuation, "reading the attenuator")
+    }
+
+    fn set_attenuation(&self, db: f64) -> Result<(), DeviceError> {
+        self.set(self.entries.set_attenuation, db, "setting the attenuator")
+    }
+
+    /// The API's fourth source is the internal oscillator with the operator's own correction.
+    fn frequency_source(&self) -> Result<FrequencySource, DeviceError> {
+        let _session = lock(&self.session);
+        let mut source: c_int = ffi::SOURCE_INTERNAL;
+        let status = unsafe { (self.entries.get_frequency_source)(&raw mut source) };
+        self.check(status, "reading the frequency reference")?;
+        Ok(match source {
+            ffi::SOURCE_EXTERNAL => FrequencySource::External,
+            ffi::SOURCE_GNSS => FrequencySource::Gnss,
+            _ => FrequencySource::Internal,
+        })
+    }
+
+    fn set_frequency_source(&self, source: FrequencySource) -> Result<(), DeviceError> {
+        let _session = lock(&self.session);
+        let source = match source {
+            FrequencySource::Internal => ffi::SOURCE_INTERNAL,
+            FrequencySource::External => ffi::SOURCE_EXTERNAL,
+            FrequencySource::Gnss => ffi::SOURCE_GNSS,
+        };
+        self.check(
+            unsafe { (self.entries.set_frequency_source)(source) },
+            "switching the frequency reference",
+        )
+    }
+
+    fn gnss_fitted(&self) -> Result<bool, DeviceError> {
+        self.switched(self.entries.gnss_fitted, "reading whether GNSS is fitted")
     }
 
     fn set_bandwidth(&self, hz: f64) -> Result<(), DeviceError> {
